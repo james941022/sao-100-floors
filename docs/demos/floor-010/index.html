@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第 010 層：和風竹林與武士之城 — 入林三則 Demo（3D／2D）</title>
+<style>
+html,body{margin:0;height:100%;background:#101a12;color:#e8f0e4;font-family:"Microsoft JhengHei",system-ui,sans-serif;overflow:hidden}
+#gl{position:absolute;inset:0}
+#c{position:absolute;inset:0;width:100%;height:100%;display:none}
+.panel{position:absolute;background:rgba(12,22,14,.88);border:1px solid rgba(160,200,150,.35);border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.65;max-width:380px;z-index:2}
+#ui{top:12px;left:12px}#hud{top:12px;right:12px;min-width:250px;font-family:ui-monospace,monospace}
+b{color:#ffe08a}button{margin:2px 3px 2px 0;padding:5px 10px;border-radius:4px;border:1px solid #56704f;background:#1e3320;color:#e8f0e4;cursor:pointer}
+button:hover{background:#2c4a2e}button.active{background:#7a5a1b;border-color:#ffcf6a}button:disabled{opacity:.45;cursor:default}
+#msg{min-height:2.6em;color:#cfe8c0}
+#info{bottom:10px;left:12px;font-size:12px;max-width:min(700px,92vw);max-height:34vh;overflow:auto}
+@media(max-width:760px){#hud{display:none}.panel{max-width:82vw}#info{max-width:92vw;font-size:11px;max-height:30vh}}
+</style>
+</head><body>
+<div id="gl"></div>
+<canvas id="c"></canvas>
+<div class="panel" id="ui">
+<b>第 010 層・和風竹林與武士之城</b><br>靜與鋒 — 入林三則試玩（<span id="modeLabel">3D</span>）<br>
+<span id="controlsHint">拖曳旋轉・滾輪縮放・WASD/方向鍵移動視點</span><br>
+<span id="stage"></span>
+<div id="choices"></div>
+<div id="msg"></div>
+<button id="mode3d" class="active">3D</button><button id="mode2d">2D</button>
+<button id="restart">重新入林</button> <button id="weather">換天氣</button> <button id="walk">沿參道前進</button>
+</div>
+<div class="panel" id="hud"></div>
+<div class="panel" id="info">
+<b>照表數字</b>（floor-010 README／environment.yaml）：入林三則＝辨風向、記竹節、莫追聲（竹節刻痕、風向、溪流聲為三大導航線索）；主風向南風、風速 1.5–5.0 m/s、風向每 40 秒循環；天氣機率 晨霧 45%／竹蔭陰天 30%／小雨 20%／濃霧 5%，能見度 120／80／60／25 m（3D 霧濃度依能見度換算）；竹海霧氣索敵距離 −30%；走錯繞回原點消耗補給、不致命；建議 Lv.17–21、直徑 9.1 km。<br>
+<b>Demo 詮釋</b>：三則做成三段判定題、補給計數（起始 3、答錯 −1）、竹節刻痕與聲源選項、場景尺度與竹密度皆為展示詮釋；正式規則以樓層文件為準。程序化材質依 procedural-materials 原則：同一噪聲場同時生成 albedo 與 roughness（竹節紋/木紋/石苔同源），天氣濕潤同時壓暗顏色並降低粗糙度。零 glb、零外部貼圖。<br>
+<b>顯示模式</b>：預設 3D 主畫面；WebGL 或 Three.js 模組載入失敗時自動切換 2D fallback（同一入口、同一入林三則邏輯），也可手動切換；3D 先動態降低解析度，持續低於 10 FPS 時自動切換。FPS 為本頁即時量測（目前模式的渲染幀率）。<br>
+<b>授權</b>：Three.js 引用 repo 既有模組 <code>../floor-041/three.module.min.js</code>（MIT License，© Three.js Authors，授權檔見 floor-041/LICENSE-three.txt），不經 CDN、不重複上傳二進位；相機控制為本頁內建簡易軌道相機。於 repo 內開啟即可離線運作（登入過場模組缺失時自動略過）。
+</div>
+<script>
+// ---- 共用狀態：入林三則（3D／2D 同一邏輯）----
+const WEATHERS=[
+ {id:'clear_morning_mist',name:'清晨霧',p:.45,vis:120,fog:.35,wet:.4,sky:0xb8cdb4},
+ {id:'overcast_bamboo_shade',name:'竹蔭陰天',p:.30,vis:80,fog:.55,wet:.25,sky:0x9db59b},
+ {id:'light_rain',name:'小雨',p:.20,vis:60,fog:.7,wet:.9,sky:0x8fa89b},
+ {id:'dense_fog',name:'濃霧',p:.05,vis:25,fog:.92,wet:.55,sky:0xc4d2c2}];
+function rollWeather(r=Math.random()){let a=0;for(const w of WEATHERS){a+=w.p;if(r<a)return w}return WEATHERS[0]}
+const DIRS=['北','東','南','西'];
+function windAt(t){const idx=Math.floor(t/40)%4;return{from:DIRS[(2+idx)%4],speed:1.5+((Math.floor(t/40)*37)%36)/10}}
+const params=new URLSearchParams(location.search);
+let weather=WEATHERS.find(w=>w.id===params.get('weather'))||rollWeather();
+let stage=0,supply=3,score=0,answer=null,applyWeather=()=>{};
+window.__mode=params.get('mode')==='2d'?'2d':'3d';
+const $=id=>document.getElementById(id);
+const shuffle=a=>a.sort(()=>Math.random()-.5);
+// FPS 量測（目前啟用模式的渲染幀）
+let fpsFrames=0,fpsValue=0,fpsLast=performance.now();window.__frameCount=0;
+function frameTick(){fpsFrames++;window.__frameCount++;const now=performance.now();
+ if(now-fpsLast>=500){fpsValue=Math.round(fpsFrames*1000/(now-fpsLast));fpsFrames=0;fpsLast=now;hud();}}
+window.__fps=()=>fpsValue;
+function mk(label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;$('choices').appendChild(b)}
+function judge(ok,explain){
+ if(ok){score++;$('msg').textContent='✓ '+explain}
+ else{supply=Math.max(0,supply-1);$('msg').textContent='✗ 繞回原點，消耗補給 1 份。'+explain}
+ stage++;setTimeout(setup,900);hud();
+}
+function setup(){
+ $('choices').innerHTML='';
+ if(stage===0){const w=windAt(performance.now()/1000);answer=w.from;
+  $('stage').innerHTML='<b>一則・辨風向</b>：看落葉飄向，風從哪個方向來？（落葉往下風飄）';
+  shuffle([...DIRS]).forEach(d=>mk(d+'風',()=>judge(d===answer,'落葉往'+DIRS[(DIRS.indexOf(answer)+2)%4]+'飄，風自'+answer+'來。南風沿溪谷入町，聲浪方向即情報。')));}
+ else if(stage===1){const marks=Array.from({length:4},()=>1+Math.floor(Math.random()*3));answer=marks.join('-');
+  $('stage').innerHTML='<b>二則・記竹節</b>：前方四根竹的刻痕數依序是 <b>'+marks.join('・')+'</b>，霧裡走一段後，哪組是原路標記？';
+  const opts=new Set([answer]);while(opts.size<4)opts.add(marks.map(m=>Math.max(1,m+(Math.random()<.5?-1:1))).join('-'));
+  shuffle([...opts]).forEach(o=>mk(o.replaceAll('-','・'),()=>judge(o===answer,'刻痕凹槽摸得到，記竹節才不繞回原點。')));}
+ else if(stage===2){answer='溪流聲';
+  $('stage').innerHTML='<b>三則・莫追聲</b>：霧裡傳來竹節爆裂脆響與溪流聲，靠哪個定方位？';
+  shuffle(['竹節爆裂聲','溪流聲','道場木劍聲','自己的腳步聲']).forEach(o=>mk(o,()=>judge(o===answer,'竹海散射使方向感鈍化，溪流聲是唯一穩定方位錨；莫追聲。')));}
+ else{$('stage').innerHTML='<b>三則皆通</b>：入林測繪完成（flag_f010_main_three_rules_learned）。補給剩 '+supply+' 份，答對 '+score+'/3。';
+  $('msg').textContent=score===3?'靜而後鋒——千本鳥居參道在前方，安靜本身就是警告。':'繞過路的人更記得路。再入林一次試試全對。';}
+ hud();
+}
+function hud(){const w=windAt(performance.now()/1000);
+ $('hud').innerHTML='模式 '+window.__mode.toUpperCase()+'　FPS '+fpsValue+'<br>天氣 '+weather.name+'（機率 '+(weather.p*100)+'%）<br>能見度 '+weather.vis+' m<br>風速 '+w.speed.toFixed(1)+' m/s（40s 循環，方向看落葉）<br>霧中索敵距離 −30%<br>進度 '+Math.min(stage,3)+'/3　補給 '+supply+'　答對 '+score;}
+$('restart').onclick=()=>{stage=0;supply=3;score=0;$('msg').textContent='';setup()};
+$('weather').onclick=()=>{weather=rollWeather();applyWeather();hud()};
+// ---- 模式切換 ----
+let raf2=null;
+function setMode(m,note){
+ window.__mode=m;fpsFrames=0;fpsValue=0;fpsLast=performance.now();
+ $('gl').style.display=m==='3d'?'block':'none';
+ $('c').style.display=m==='2d'?'block':'none';
+ $('mode3d').classList.toggle('active',m==='3d');
+ $('mode2d').classList.toggle('active',m==='2d');
+ $('modeLabel').textContent=m.toUpperCase();
+ $('controlsHint').textContent=m==='3d'?'拖曳旋轉・滾輪縮放・WASD/方向鍵移動視點':'2D fallback：看落葉辨風向';
+ $('walk').disabled=m!=='3d';
+ if(m==='2d'){rs();if(raf2===null)raf2=requestAnimationFrame(draw);}
+ else if(raf2!==null){cancelAnimationFrame(raf2);raf2=null;}
+ if(note)$('msg').textContent=note;
+ hud();
+}
+window.__activate2D=note=>setMode('2d',note);
+window.__setMode=setMode;
+$('mode3d').onclick=()=>{if(window.__demo3d&&window.__demo3d.ready)setMode('3d');
+ else setMode('2d','3D 尚未就緒（模組載入中或失敗），維持 2D fallback。');};
+$('mode2d').onclick=()=>setMode('2d');
+setup();setInterval(hud,1000);
+if(!params.has('shot'))
+import("../../shared/link-start-login.js").then(m=>m.launchLinkStartLogin({
+floorNumber:10,floorTitle:"和風竹林與武士之城",
+floorSubtitle:"FLOOR 010 // BAMBOO SEA AND THE SAMURAI TOWN",allowCustomId:true,onComplete:()=>{}
+})).catch(()=>console.info("link-start-login.js 未就緒（本地原型），略過登入過場"));
+// ---- 2D fallback renderer（Canvas 程序化竹林）----
+const cv=$('c'),ctx=cv.getContext('2d');let W,H;
+function rs(){W=cv.width=innerWidth;H=cv.height=innerHeight}
+addEventListener('resize',()=>{rs()});rs();
+// 程序化材質（procedural-materials 圖順序的 Canvas 等效）
+// 穩定座標→結構場→材質身分權重→因果修飾→微結構(距離濾波)→PBR等效通道(albedo/roughness高光)
+// 同一噪聲場同時驅動色澤、節紋與粗糙高光，避免各通道獨立噪聲。
+function hash(x,y){const n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n)}
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+ return hash(xi,yi)*(1-u)*(1-v)+hash(xi+1,yi)*u*(1-v)+hash(xi,yi+1)*(1-u)*v+hash(xi+1,yi+1)*u*v}
+function fbm(x,y){return .55*vnoise(x,y)+.3*vnoise(x*2.1,y*2.1)+.15*vnoise(x*4.3,y*4.3)}
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),lerp=(a,b,t)=>a+(b-a)*t;
+const mix3=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
+const rgba=(c,a=1)=>`rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+// 因果修飾：天氣→濕潤度（小雨最濕、濃霧次之），同時壓暗 albedo 並降低 roughness（高光變窄變亮）
+function wetness(){return{light_rain:.9,dense_fog:.55,clear_morning_mist:.4,overcast_bamboo_shade:.25}[weather.id]}
+// 竹材身分：嫩竹青綠↔老竹黃綠，權重由穩定種子+高度決定
+const BAMBOO_YOUNG=[62,128,58],BAMBOO_OLD=[128,138,66],BAMBOO_NODE=[44,86,40];
+const stalks=Array.from({length:90},(_,i)=>({x:(i*137)%100/100,z:.25+((i*53)%75)/100,w:3+((i*29)%7),ph:i*.7,seed:i*1.618}));
+const leaves=Array.from({length:70},(_,i)=>({x:Math.random(),y:Math.random(),s:.5+Math.random(),seed:i*2.39}));
+function drawStalk(s,t,sway,dirX,wet){
+ const x=s.x*W+Math.sin(t/1400+s.ph)*sway*s.z,base=H,top=H*(1-s.z*.95),wd=s.w*s.z*2.2;
+ const age=fbm(s.seed,3.7); // 身分權重（穩定座標，不隨時間漂移）
+ const fogMix=weather.fog*(1-s.z)*.8; // 因果：遠竹被霧吞
+ const cols=5;
+ for(let c=0;c<cols;c++){
+  const u=(c/(cols-1))*2-1; // 結構場：圓柱橫截面座標
+  const cyl=Math.sqrt(Math.max(0,1-u*u)); // 法線等效
+  const fiber=fbm(s.seed*3+u*2,0); // 微結構纖維（沿幹向拉伸的同源噪聲）
+  const micro=lerp(.5,fiber,s.z); // 距離濾波：遠處高頻衰減（specular AA 等效）
+  let alb=mix3(BAMBOO_YOUNG,BAMBOO_OLD,age);
+  alb=alb.map(v=>v*(.45+.55*cyl)*(.85+.3*micro)*(1-.22*wet)); // albedo：圓柱明暗×纖維×濕潤壓暗
+  const rough=clamp(.62-.38*wet+.25*(micro-.5)); // roughness 同源：濕潤降低、纖維擾動
+  ctx.fillStyle=rgba(mix3(alb,[225,235,220],fogMix),.45+s.z*.55);
+  ctx.fillRect(x-wd/2+wd*c/cols,top,wd/cols+1,base-top);
+  // 高光帶：位置/寬度/強度由 roughness 決定（越光滑越窄越亮），與 albedo 同因
+  const spec=Math.pow(cyl,2+ (1-rough)*14)*(1-rough)*(.5+.5*wet);
+  if(spec>.03){ctx.fillStyle=`rgba(240,250,230,${spec*.55*s.z})`;
+   ctx.fillRect(x-wd/2+wd*c/cols,top,wd/cols+1,base-top);}
+ }
+ // 竹節：結構場節距，節環壓暗+節下高光唇，間距隨透視
+ const seg=54*s.z+18;
+ for(let y=top+26;y<base;y+=seg){
+  ctx.fillStyle=rgba(mix3(BAMBOO_NODE,[225,235,220],fogMix),.75*s.z+.2);
+  ctx.fillRect(x-wd/2,y,wd,2.5+1.5*s.z);
+  ctx.fillStyle=`rgba(235,245,215,${.28*s.z*(1-wet*.4)})`;
+  ctx.fillRect(x-wd/2,y+2.5+1.5*s.z,wd,1.6); // 節下唇光
+ }
+ // 竹葉：同源身分色，風向因果彎曲
+ ctx.strokeStyle=rgba(mix3(mix3(BAMBOO_YOUNG,BAMBOO_OLD,age),[225,235,220],fogMix),.55*s.z);
+ ctx.lineWidth=1.6;
+ for(let k=0;k<4;k++){const ly=top+30+k*46*s.z;ctx.beginPath();ctx.moveTo(x,ly);
+  ctx.quadraticCurveTo(x+dirX*26*s.z,ly-8,x+dirX*44*s.z,ly+8+Math.sin(t/900+s.ph+k)*3);ctx.stroke();}
+}
+// 鳥居木材：朱漆身分，木紋微結構沿梁向，濕潤使漆面高光增強、迎雨面壓暗
+function drawTorii(t,wet){
+ const tx=W*.78,ty=H*.62,ts=H*.34,fogMix=weather.fog*.35;
+ const beam=(x,y,w,h,horiz)=>{
+  const steps=horiz?14:10;
+  for(let i=0;i<steps;i++){
+   const grain=fbm(horiz?i*.55:7.3,horiz?2.2:i*.55); // 木紋同源噪聲
+   let alb=[168,52,38].map(v=>v*(.78+.4*grain)*(1-.18*wet));
+   ctx.fillStyle=rgba(mix3(alb,[225,235,220],fogMix),.92);
+   if(horiz)ctx.fillRect(x+w*i/steps,y,w/steps+1,h);else ctx.fillRect(x,y+h*i/steps,w,h/steps+1);
+  }
+  // 漆面濕光：上緣窄高光，寬度隨 roughness（濕潤→更窄更亮）
+  ctx.fillStyle=`rgba(255,225,205,${.12+.3*wet})`;
+  if(horiz)ctx.fillRect(x,y,w,Math.max(1.5,h*(.22-.13*wet)));
+  else ctx.fillRect(x,y,Math.max(1.2,w*(.3-.18*wet)),h);
+ };
+ beam(tx-ts*.34,ty-ts,ts*.68,ts*.07,true);
+ beam(tx-ts*.26,ty-ts*.82,ts*.52,ts*.05,true);
+ beam(tx-ts*.27,ty-ts,ts*.07,ts,false);
+ beam(tx+ts*.2,ty-ts,ts*.07,ts,false);
+}
+// 參道石材：石板結構場（透視列），苔蘚身分權重（低處/邊緣多），濕潤壓暗+鏡面條紋
+function drawPath(t,wet){
+ const rows=9;
+ for(let r=0;r<rows;r++){
+  const p0=r/rows,p1=(r+1)/rows;
+  const y0=lerp(H*.6,H,p0*p0),y1=lerp(H*.6,H,p1*p1);
+  const xl0=lerp(W*.52,W*.42,p0),xr0=lerp(W*.58,W*.72,p0),xl1=lerp(W*.52,W*.42,p1),xr1=lerp(W*.58,W*.72,p1);
+  const slabs=3;
+  for(let c=0;c<slabs;c++){
+   const n=fbm(r*1.7,c*2.3); // 石面同源噪聲
+   const moss=clamp(fbm(c*3.1,r*.9)*1.2-.25+p0*.25); // 苔蘚身分：近景與邊緣增生
+   let alb=mix3([138,146,126],[74,104,58],moss).map(v=>v*(.8+.4*n)*(1-.3*wet));
+   ctx.fillStyle=rgba(mix3(alb,[225,235,220],weather.fog*(1-p0)*.5));
+   ctx.beginPath();
+   ctx.moveTo(lerp(xl0,xr0,c/slabs),y0);ctx.lineTo(lerp(xl0,xr0,(c+1)/slabs),y0);
+   ctx.lineTo(lerp(xl1,xr1,(c+1)/slabs),y1);ctx.lineTo(lerp(xl1,xr1,c/slabs),y1);
+   ctx.closePath();ctx.fill();
+   // 濕石鏡面：roughness 低處（濕+平滑噪聲）出現天空反射條
+   const rough=clamp(.8-.55*wet+.3*(n-.5));
+   if(rough<.45){ctx.fillStyle=`rgba(215,232,225,${(.45-rough)*.9*p0})`;
+    ctx.fillRect(lerp(xl0,xr0,(c+.15)/slabs),lerp(y0,y1,.3),(xr0-xl0)/slabs*.7,Math.max(1,(y1-y0)*.14));}
+  }
+ }
+ // 水道：流動微結構（時間只進水面，不進材質身分），反射強度隨濕潤
+ const wg=ctx.createLinearGradient(0,H*.6,0,H);
+ wg.addColorStop(0,'rgba(170,205,205,.55)');wg.addColorStop(1,`rgba(120,175,185,${.65+.25*wet})`);
+ ctx.fillStyle=wg;ctx.beginPath();ctx.moveTo(W*.545,H);ctx.lineTo(W*.552,H*.6);ctx.lineTo(W*.562,H*.6);ctx.lineTo(W*.585,H);ctx.fill();
+ ctx.strokeStyle=`rgba(240,250,245,${.25+.35*wet})`;ctx.lineWidth=1.4;
+ for(let i=0;i<7;i++){const p=((t/2600)+i/7)%1,y=lerp(H*.62,H,p),x=lerp(W*.557,W*.565,p);
+  ctx.beginPath();ctx.moveTo(x-6-p*16,y);ctx.lineTo(x+6+p*16,y);ctx.stroke();}
+}
+function draw(t){
+ const wet=wetness();
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#b8cdb4');g.addColorStop(.55,'#5d7d5a');g.addColorStop(1,'#22391f');
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ ctx.fillStyle='rgba(70,100,75,.6)';ctx.beginPath();ctx.moveTo(0,H*.42);
+ for(let x=0;x<=W;x+=40)ctx.lineTo(x,H*.42-Math.sin(x*.004)*36-20);ctx.lineTo(W,H*.42);ctx.fill();
+ drawTorii(t,wet);
+ const w=windAt(t/1000),sway=(w.speed/5)*10,dirX={'南':1,'北':-1,'東':-.6,'西':.6}[w.from];
+ for(const s of [...stalks].sort((a,b)=>a.z-b.z))drawStalk(s,t,sway,dirX,wet);
+ drawPath(t,wet);
+ // 落葉（下風向；色澤由種子身分決定）
+ for(const l of leaves){l.x+=dirX*.0009*w.speed*l.s;l.y+=.0007*l.s;
+  if(l.x>1.02)l.x=-.02;if(l.x<-.02)l.x=1.02;if(l.y>1)l.y=0;
+  const alb=mix3([196,168,72],[150,116,52],fbm(l.seed,1.1));
+  ctx.fillStyle=rgba(alb,.9);
+  ctx.save();ctx.translate(l.x*W,l.y*H);ctx.rotate(t/600*l.s);ctx.fillRect(-4,-1.5,8,3);ctx.restore();}
+ // 霧因果修飾：量隨天氣能見度、近水道與地面增厚、順風漂移
+ for(let i=0;i<40;i++){const x=((i*211+t/90*(i%3+1)*dirX)%(W+320)+W+320)%(W+320)-160;
+  const groundBias=fbm(i*.83,4.4),y=H*(.3+.55*groundBias);
+  ctx.fillStyle=`rgba(235,242,230,${weather.fog*(.06+.16*groundBias)})`;
+  ctx.beginPath();ctx.ellipse(x,y,160,26+18*groundBias,0,0,7);ctx.fill();}
+ raf2=requestAnimationFrame(draw);frameTick();
+}
+
+if(window.__mode==='2d')setMode('2d');
+</script>
+<script type="module">
+// ---- Three.js 程序化竹林 ----
+// 材質圖順序：穩定座標(種子噪聲)→結構場(竹節/木紋向/石板)→身分權重(嫩老竹/苔蘚/朱漆)
+// →因果修飾(天氣濕潤/霧)→微結構(纖維/紋理,距離由 mip 濾波)→PBR(albedo+roughness 同源生成)
+let THREE;
+try{
+ // repo 既有模組（floor-041 已 vendoring，MIT），相對引用避免 CDN 依賴與重複二進位
+ THREE=await import('../floor-041/three.module.min.js');
+}catch(e){console.warn('Three.js 模組載入失敗，啟用 2D fallback',e);window.__activate2D('3D 模組載入失敗，已切換 2D');throw e;}
+// repo 未 vendoring OrbitControls，使用內建簡易軌道相機（拖曳旋轉/滾輪縮放/觸控拖曳）
+const OrbitControls=class{
+  constructor(cam,dom){this.camera=cam;this.target=new THREE.Vector3();
+   this.enableDamping=false;this.maxPolarAngle=1.63;this.minDistance=1.5;this.maxDistance=60;
+   let drag=false,px=0,py=0;
+   dom.addEventListener('pointerdown',e=>{drag=true;px=e.clientX;py=e.clientY});
+   addEventListener('pointerup',()=>drag=false);
+   addEventListener('pointermove',e=>{if(!drag)return;
+    const off=cam.position.clone().sub(this.target);
+    const sph=new THREE.Spherical().setFromVector3(off);
+    sph.theta-=(e.clientX-px)*.005;
+    sph.phi=Math.max(.15,Math.min(this.maxPolarAngle,sph.phi-(e.clientY-py)*.005));
+    cam.position.copy(this.target).add(new THREE.Vector3().setFromSpherical(sph));
+    px=e.clientX;py=e.clientY;});
+   dom.addEventListener('wheel',e=>{const off=cam.position.clone().sub(this.target);
+    off.setLength(Math.max(this.minDistance,Math.min(this.maxDistance,off.length()*(1+Math.sign(e.deltaY)*.1))));
+    cam.position.copy(this.target).add(off);},{passive:true});
+  }
+  update(){this.camera.lookAt(this.target)}
+};
+
+const hash=(x,y)=>{const n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n)};
+function vnoise(x,y){const xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf);
+ return hash(xi,yi)*(1-u)*(1-v)+hash(xi+1,yi)*u*(1-v)+hash(xi,yi+1)*(1-u)*v+hash(xi+1,yi+1)*u*v}
+const fbm=(x,y)=>.55*vnoise(x,y)+.3*vnoise(x*2.1,y*2.1)+.15*vnoise(x*4.3,y*4.3);
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),lerp=(a,b,t)=>a+(b-a)*t;
+
+// 同源生成 albedo + roughness 兩張 canvas（同一噪聲場，非各通道獨立噪聲）
+function makeMaterialMaps(w,h,shade){
+ const ca=document.createElement('canvas'),cr=document.createElement('canvas');
+ ca.width=cr.width=w;ca.height=cr.height=h;
+ const xa=ca.getContext('2d'),xr=cr.getContext('2d');
+ const ia=xa.createImageData(w,h),ir=xr.createImageData(w,h);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const u=x/w,v=y/h,s=shade(u,v); // s:{rgb:[r,g,b],rough:0..1}
+  const i=(y*w+x)*4;
+  ia.data[i]=s.rgb[0];ia.data[i+1]=s.rgb[1];ia.data[i+2]=s.rgb[2];ia.data[i+3]=255;
+  const g=Math.round(clamp(s.rough)*255);
+  ir.data[i]=ir.data[i+1]=ir.data[i+2]=g;ir.data[i+3]=255;
+ }
+ xa.putImageData(ia,0,0);xr.putImageData(ir,0,0);
+ const ta=new THREE.CanvasTexture(ca),tr=new THREE.CanvasTexture(cr);
+ for(const t of[ta,tr]){t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=4}
+ ta.colorSpace=THREE.SRGBColorSpace;
+ return{map:ta,roughnessMap:tr};
+}
+// 竹材：u=圓周、v=高度；節距結構場 + 纖維微結構 + 嫩/老身分
+const bambooMaps=makeMaterialMaps(128,512,(u,v)=>{
+ const node=Math.pow(Math.abs(Math.sin(v*Math.PI*6)),24);       // 竹節環
+ const fiber=fbm(u*26,v*3);                                       // 沿幹纖維
+ const age=fbm(u*2+9,v*1.5);                                      // 身分權重
+ const young=[52,122,48],old=[112,128,58],nodeC=[46,92,42];
+ let rgb=young.map((c,i)=>lerp(c,old[i],age)*(.82+.36*fiber));
+ rgb=rgb.map((c,i)=>lerp(c,nodeC[i],node*.85));
+ return{rgb,rough:clamp(.58-.3*fiber+.28*node)};                  // 節環粗糙、纖維光滑帶同源
+});
+// 鳥居朱漆木：木紋沿 u 向，漆面低粗糙、紋溝高粗糙
+const woodMaps=makeMaterialMaps(256,128,(u,v)=>{
+ const grain=fbm(u*3,v*34),ring=Math.sin((v*22+grain*2.4)*Math.PI)*.5+.5;
+ const rgb=[172,54,40].map(c=>c*(.74+.42*grain)*(0.9+0.16*ring));
+ return{rgb,rough:clamp(.34+.4*(1-grain)+.18*ring)};
+});
+// 參道石材：石面噪聲 + 苔蘚身分（低窪處多），苔蘚粗糙、石面較光滑
+const stoneMaps=makeMaterialMaps(256,256,(u,v)=>{
+ const n=fbm(u*7,v*7),moss=clamp(fbm(u*5+31,v*5)*1.5-.42);
+ const stone=[142,148,130].map(c=>c*(.78+.44*n));
+ const mossC=[72,104,56].map(c=>c*(.8+.4*fbm(u*16,v*16)));
+ return{rgb:stone.map((c,i)=>lerp(c,mossC[i],moss)),rough:clamp(lerp(.52,.92,moss)+.2*(n-.5))};
+});
+// 林地地面：落葉土 + 苔蘚斑
+const groundMaps=makeMaterialMaps(256,256,(u,v)=>{
+ const n=fbm(u*9,v*9),moss=clamp(fbm(u*4+57,v*4)*1.4-.35);
+ const soil=[86,78,52].map(c=>c*(.75+.5*n));
+ const mossC=[66,96,52].map(c=>c*(.8+.4*n));
+ return{rgb:soil.map((c,i)=>lerp(c,mossC[i],moss)),rough:clamp(.88-.15*n)};
+});
+groundMaps.map.repeat.set(24,24);groundMaps.roughnessMap.repeat.set(24,24);
+
+let renderer;
+try{renderer=new THREE.WebGLRenderer({antialias:true});}
+catch(e){console.warn('WebGL 不可用，啟用 2D fallback',e);window.__activate2D('WebGL 不可用，已切換 2D');throw e;}
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
+document.getElementById('gl').appendChild(renderer.domElement);
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(weather.sky);
+scene.fog=new THREE.FogExp2(weather.sky,2.6/weather.vis); // 能見度→霧濃度換算
+const camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.1,400);
+camera.position.set(0,2.1,16);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(0,2.4,-6);controls.enableDamping=true;
+controls.maxPolarAngle=Math.PI*.52;controls.minDistance=1.5;controls.maxDistance=60;
+
+const sun=new THREE.DirectionalLight(0xfff2d8,2.4);
+sun.position.set(18,30,10);sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);
+sun.shadow.camera.left=-32;sun.shadow.camera.right=32;sun.shadow.camera.top=32;sun.shadow.camera.bottom=-32;
+scene.add(sun,new THREE.HemisphereLight(0xd8e8d0,0x2c4426,1.15));
+
+// 地面
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(220,220),
+ new THREE.MeshStandardMaterial({...groundMaps,roughness:1}));
+ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+
+// 竹林 InstancedMesh（避開參道 |x|<3.2 與水道）
+const COUNT=850;
+const bambooGeo=new THREE.CylinderGeometry(.085,.13,1,6,1);
+bambooGeo.translate(0,.5,0);
+const bambooMat=new THREE.MeshStandardMaterial({...bambooMaps,roughness:1});
+bambooMaps.map.repeat.set(1,3);bambooMaps.roughnessMap.repeat.set(1,3);
+const bamboo=new THREE.InstancedMesh(bambooGeo,bambooMat,COUNT);
+bamboo.castShadow=true;bamboo.receiveShadow=true;
+const dummy=new THREE.Object3D(),col=new THREE.Color();
+const stalkPos=[];
+let placed=0,guard=0;
+while(placed<COUNT&&guard++<20000){
+ const x=(hash(guard,1.7)-.5)*130,z=14-hash(guard,4.2)*110;
+ if(Math.abs(x)<3.4&&z>-70)continue;                 // 參道淨空
+ if(Math.abs(x-4.6)<1.1)continue;                    // 水道淨空
+ const h=9+hash(guard,8.9)*7,r=.8+hash(guard,3.3)*.9;
+ dummy.position.set(x,0,z);
+ dummy.rotation.set((hash(guard,5.1)-.5)*.05,hash(guard,6.7)*Math.PI,(hash(guard,7.9)-.5)*.05);
+ dummy.scale.set(r,h,r);dummy.updateMatrix();
+ bamboo.setMatrixAt(placed,dummy.matrix);
+ const age=hash(guard,11.3);                          // 身分權重→實例色
+ col.setRGB(lerp(.82,1.12,age),lerp(1.02,.96,age),lerp(.8,.62,age));
+ bamboo.setColorAt(placed,col);
+ stalkPos.push({x,z,h,ph:hash(guard,13.7)*6.28});
+ placed++;
+}
+bamboo.count=placed;scene.add(bamboo);
+
+// 竹葉簇 InstancedMesh（程序化枝條+披針形葉 alpha 貼圖）
+// 結構場：枝條自基部扇出下垂，葉片沿枝交錯、越近枝梢越短；非放射線條，避免棕櫚感
+const leafCanvas=document.createElement('canvas');leafCanvas.width=leafCanvas.height=256;
+{const g=leafCanvas.getContext('2d');g.clearRect(0,0,256,256);
+ const blade=(x,y,a,len,wid,tone)=>{
+  // 披針形葉片：基部窄、中段寬、尖端收，帶下垂彎曲與中肋
+  const dx=Math.cos(a),dy=Math.sin(a),px=-dy,py=dx,droop=len*.22;
+  const tipX=x+dx*len,tipY=y+dy*len+droop;
+  const midX=x+dx*len*.5,midY=y+dy*len*.5+droop*.35;
+  g.fillStyle=`rgba(${46+tone*44|0},${104+tone*52|0},${40+tone*22|0},.96)`;
+  g.beginPath();g.moveTo(x,y);
+  g.quadraticCurveTo(midX+px*wid,midY+py*wid,tipX,tipY);
+  g.quadraticCurveTo(midX-px*wid,midY-py*wid,x,y);g.fill();
+  g.strokeStyle='rgba(30,66,30,.55)';g.lineWidth=1.1;
+  g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(midX,midY,tipX,tipY);g.stroke();};
+ for(let b=0;b<7;b++){
+  const ba=-1.05+b*.34+(hash(b,2.2)-.5)*.16;          // 枝條扇出角（向右展開）
+  const blen=118+hash(b,3.9)*72;                       // 枝長
+  const bx=14,by=128+(hash(b,5.1)-.5)*26;              // 基部
+  const tipX=bx+Math.cos(ba)*blen,tipY=by+Math.sin(ba)*blen+blen*.3; // 枝梢下垂
+  g.strokeStyle='rgba(74,96,52,.9)';g.lineWidth=2.2;
+  g.beginPath();g.moveTo(bx,by);
+  g.quadraticCurveTo(bx+Math.cos(ba)*blen*.55,by+Math.sin(ba)*blen*.55,tipX,tipY);g.stroke();
+  const n=9+(hash(b,6.3)*4|0);
+  for(let i=1;i<=n;i++){
+   const t=i/n;                                        // 沿枝位置
+   const x=lerp(bx,tipX,t),y=lerp(by,tipY,t*t*.7+t*.3);
+   const side=i%2?1:-1;
+   const la=ba+side*(.55+hash(b*20+i,7.7)*.35)+t*.35;  // 葉角：交錯外展、近梢下垂
+   const llen=(52-30*t)*(0.8+hash(b*20+i,8.9)*.45);    // 葉長向枝梢遞減
+   blade(x,y,la,llen,5.5-2.4*t,hash(b*20+i,9.4));
+  }
+  blade(tipX,tipY,ba+.5,30,3.4,hash(b,10.2));          // 枝梢頂葉
+ }}
+const leafTex=new THREE.CanvasTexture(leafCanvas);leafTex.colorSpace=THREE.SRGBColorSpace;
+leafTex.anisotropy=4;
+const leafMat=new THREE.MeshStandardMaterial({map:leafTex,alphaTest:.16,side:THREE.DoubleSide,roughness:.72});
+// 每株 3 簇小平面、不同高度/朝向/下傾，基部貼近竹幹、葉面外展
+const leaves=new THREE.InstancedMesh(new THREE.PlaneGeometry(2.3,2.3),leafMat,placed*2);
+let li=0;
+for(const s of stalkPos)for(let k=0;k<2;k++){
+ const yaw=s.ph+k*2.1+hash(li,3.1)*.9;
+ dummy.position.set(s.x+Math.sin(yaw)*.35,s.h*(.52+.2*k)+hash(li,5.7)*.8,s.z+Math.cos(yaw)*.35);
+ dummy.rotation.set(.32+hash(li,6.9)*.3,yaw,.18);
+ const sc=.85+hash(li,4.4)*.7;dummy.scale.set(sc,sc*.92,sc);dummy.updateMatrix();
+ leaves.setMatrixAt(li,dummy.matrix);
+ const age=hash(li,11.9);                               // 身分權重→實例色（嫩綠↔老黃綠）
+ col.setRGB(lerp(.85,1.14,age),lerp(1.05,.97,age),lerp(.82,.66,age));
+ leaves.setColorAt(li,col);
+ li++;
+}
+leaves.count=li;scene.add(leaves);
+
+// 鳥居（朱漆木程序化材質）×3 沿參道
+const woodMat=new THREE.MeshStandardMaterial({...woodMaps,roughness:1});
+function torii(z,scale=1){
+ const g=new THREE.Group();
+ const beam=(w,h,d,x,y)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),woodMat);
+  m.position.set(x,y,0);m.castShadow=m.receiveShadow=true;g.add(m);return m};
+ beam(7.6,.42,.5,0,5.6);            // 笠木
+ beam(6.2,.3,.36,0,4.75);           // 貫
+ beam(.42,5.6,.42,-2.7,2.8);beam(.42,5.6,.42,2.7,2.8);
+ beam(.3,1.1,.3,0,5.05);            // 額束
+ g.position.z=z;g.scale.setScalar(scale);scene.add(g);return g;
+}
+torii(-4,1);torii(-26,.92);torii(-48,.85);
+
+// 參道石板 + 石燈籠
+const stoneMat=new THREE.MeshStandardMaterial({...stoneMaps,roughness:1});
+const slabGeo=new THREE.BoxGeometry(1.9,.14,1.5);
+const slabs=new THREE.InstancedMesh(slabGeo,stoneMat,140);
+let si=0;
+for(let r=0;r<46&&si<140;r++)for(let c=-1;c<=1&&si<140;c++){
+ dummy.position.set(c*2+(hash(r*3+c,9.1)-.5)*.24,.07,12-r*1.72);
+ dummy.rotation.set(0,(hash(r,c+8)-.5)*.09,0);dummy.scale.set(1,1,1);dummy.updateMatrix();
+ slabs.setMatrixAt(si++,dummy.matrix);
+}
+slabs.count=si;slabs.receiveShadow=true;slabs.castShadow=true;scene.add(slabs);
+for(const z of[-8,-20,-32,-44])for(const sx of[-3.6,3.6]){
+ const g=new THREE.Group();
+ const post=new THREE.Mesh(new THREE.CylinderGeometry(.13,.17,1.15,8),stoneMat);post.position.y=.57;
+ const box=new THREE.Mesh(new THREE.BoxGeometry(.52,.46,.52),stoneMat);box.position.y=1.38;
+ const roof=new THREE.Mesh(new THREE.ConeGeometry(.55,.34,4),stoneMat);roof.position.y=1.78;roof.rotation.y=Math.PI/4;
+ const glow=new THREE.Mesh(new THREE.BoxGeometry(.3,.26,.3),
+  new THREE.MeshStandardMaterial({color:0xffca7a,emissive:0xff9a3c,emissiveIntensity:1.6}));
+ glow.position.y=1.38;
+ g.add(post,box,roof,glow);g.position.set(sx,0,z);
+ g.traverse(o=>{o.castShadow=true;o.receiveShadow=true});
+ scene.add(g);
+ if(z===-8){const pl=new THREE.PointLight(0xffb45e,5,7,1.8);pl.position.set(sx,1.4,z);scene.add(pl)} // 其餘燈籠以 emissive 表現，減少前向渲染光源數
+}
+
+// 水道（溪流聲方位錨）：半透明流動平面，濕潤因果影響反射強度
+const waterMat=new THREE.MeshStandardMaterial({color:0x7fb4b8,transparent:true,opacity:.72,
+ roughness:.12,metalness:.05});
+const water=new THREE.Mesh(new THREE.PlaneGeometry(1.5,120),waterMat);
+water.rotation.x=-Math.PI/2;water.position.set(4.6,.04,-32);scene.add(water);
+
+// 落葉粒子（下風向飄移，供辨風向）
+const LEAVES=420,leafPos=new Float32Array(LEAVES*3);
+for(let i=0;i<LEAVES;i++){leafPos[i*3]=(Math.random()-.5)*60;leafPos[i*3+1]=Math.random()*9;leafPos[i*3+2]=14-Math.random()*70}
+const leafGeo=new THREE.BufferGeometry();
+leafGeo.setAttribute('position',new THREE.BufferAttribute(leafPos,3));
+const leafPts=new THREE.Points(leafGeo,new THREE.PointsMaterial({color:0xc8a84e,size:.14,transparent:true,opacity:.9}));
+scene.add(leafPts);
+
+// 天氣因果：濕潤同時壓暗 albedo（材質 color）並降低 roughness 倍率、霧濃度依能見度
+const wetMats=[bambooMat,woodMat,stoneMat,ground.material];
+applyWeather=()=>{
+ const wet=weather.wet;
+ scene.background.set(weather.sky);scene.fog.color.set(weather.sky);
+ scene.fog.density=2.6/weather.vis;
+ sun.intensity=lerp(2.6,1.1,wet);
+ for(const m of wetMats){m.roughness=lerp(1,.55,wet);const d=lerp(1,.8,wet);m.color.setRGB(d,d,d)}
+ waterMat.roughness=lerp(.2,.05,wet);waterMat.opacity=lerp(.62,.82,wet);
+ leafMat.roughness=lerp(.78,.45,wet);
+};
+applyWeather();
+
+// 移動：WASD/方向鍵平移相機與目標；「沿參道前進」緩慢推進
+const keys={};
+addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let walking=false;
+document.getElementById('walk').onclick=e=>{walking=!walking;e.target.textContent=walking?'停止前進':'沿參道前進'};
+addEventListener('resize',()=>{
+ camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+
+const clock=new THREE.Clock();
+// 動態解析度：持續低幀率時逐步降低 pixelRatio（下限 0.6），維持互動流暢
+let dynLast=performance.now(),dynFrames=0;
+function dynamicResolution(){
+ dynFrames++;const now=performance.now();
+ if(now-dynLast<3000)return;
+ const fps=dynFrames*1000/(now-dynLast);dynFrames=0;dynLast=now;
+ const pr=renderer.getPixelRatio();
+ if(fps<24&&pr>0.6){renderer.setPixelRatio(Math.max(0.6,pr-0.2));renderer.setSize(innerWidth,innerHeight);}
+}
+const shot=new URLSearchParams(location.search).has('shot');
+if(shot){camera.position.set(2.6,2.3,13);controls.target.set(-.6,3.1,-14)}
+function animate(){
+ requestAnimationFrame(animate);
+ if(window.__mode!=='3d')return;
+ frameTick();dynamicResolution();
+ const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
+ const w=windAt(performance.now()/1000);
+ const dirX={'南':1,'北':-1,'東':-.6,'西':.6}[w.from];
+ // 竹林風 sway：整體微旋（InstancedMesh 低成本等效）
+ bamboo.rotation.z=Math.sin(t*.9)*.004*(w.speed/5)*dirX;
+ leaves.rotation.z=bamboo.rotation.z*1.7;
+ // 落葉下風飄移
+ const p=leafGeo.attributes.position.array;
+ for(let i=0;i<LEAVES;i++){
+  p[i*3]+=dirX*w.speed*dt*.55;p[i*3+1]-=dt*.55;p[i*3+2]+=Math.sin(t*2+i)*dt*.3;
+  if(p[i*3+1]<0){p[i*3+1]=8+Math.random()*3;p[i*3]=(Math.random()-.5)*60}
+  if(p[i*3]>34)p[i*3]=-34;if(p[i*3]<-34)p[i*3]=34;
+ }
+ leafGeo.attributes.position.needsUpdate=true;
+ water.position.z=-32+Math.sin(t*.7)*.15;
+ // 鍵盤移動（相對視角前後左右）
+ const fwd=new THREE.Vector3();camera.getWorldDirection(fwd);fwd.y=0;fwd.normalize();
+ const right=new THREE.Vector3().crossVectors(fwd,new THREE.Vector3(0,1,0));
+ const move=new THREE.Vector3();
+ if(keys['w']||keys['arrowup'])move.add(fwd);
+ if(keys['s']||keys['arrowdown'])move.sub(fwd);
+ if(keys['d']||keys['arrowright'])move.add(right);
+ if(keys['a']||keys['arrowleft'])move.sub(right);
+ if(walking)move.add(new THREE.Vector3(0,0,-1));
+ if(move.lengthSq()>0){move.normalize().multiplyScalar(dt*(walking?2.2:6));
+  camera.position.add(move);controls.target.add(move);
+  camera.position.y=Math.max(1.2,camera.position.y);}
+ controls.update();
+ renderer.render(scene,camera);
+}
+animate();
+window.__demo3d={ready:true,bamboo:placed,slabs:si,renderer,leaves:li,scene,camera};
+if(!new URLSearchParams(location.search).has('shot')){
+ const f0=window.__frameCount;
+ setTimeout(()=>{if(window.__mode==='3d'&&window.__frameCount-f0<100)
+  window.__activate2D('3D 幀率過低（<10 FPS），已自動切換 2D fallback；可按 3D 切回。');},10000);
+}
+</script></body></html>
