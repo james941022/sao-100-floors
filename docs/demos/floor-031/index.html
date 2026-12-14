@@ -1,0 +1,102 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Floor 031 界碑深林與墨線驛市 — 地圖的價格 demo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101812;color:#e8e4d8;font-family:system-ui,"Noto Sans TC",sans-serif}
+header{padding:10px 16px}h1{font-size:19px;margin:0}h1 small{color:#b7c9a8;font-weight:400}
+#wrap{display:flex;gap:12px;padding:0 16px 16px;flex-wrap:wrap}
+canvas{background:#16241a;border:1px solid #3a4a38;border-radius:8px;max-width:100%;cursor:crosshair}
+#panel{flex:1;min-width:280px;max-width:430px;background:#182218;border:1px solid #3a4a38;border-radius:8px;padding:12px}
+button{background:#243524;color:#e8e4d8;border:1px solid #55704d;border-radius:6px;padding:6px 10px;margin:2px;cursor:pointer}
+button.on{background:#c8a44a;color:#191408;font-weight:700}
+h3{margin:12px 0 6px;font-size:15px;color:#d8c98a}.row{display:flex;justify-content:space-between;padding:2px 0;font-size:14px}
+#msg{min-height:40px;color:#ffd98a;font-size:14px}.note{font-size:12.5px;color:#b9c4ae;line-height:1.55}
+input[type=range]{width:100%}
+</style></head><body>
+<header><h1>第 031 層 界碑深林與墨線驛市 <small>主題「地圖的價格」・知道路，值多少錢？</small></h1></header>
+<div id="wrap">
+<canvas id="cv" width="700" height="500"></canvas>
+<div id="panel">
+<h3>① 界碑插旗（點地圖插旗）</h3>
+<div id="msg">點深林任意處插下你的界碑：界圈半徑 30 m、登記費 1,000 Col、時效 48 小時。與既有界圈中心距 &lt;70 m 會被系統拒絕。</div>
+<div class="row"><span>已插界碑</span><b id="steles">0 面</b></div>
+<div class="row"><span>累計登記費</span><b id="fees">0 Col</b></div>
+<h3>② 測繪精度（礦點標記誤差圈）</h3>
+<div id="tiers"></div>
+<div class="row"><span>地圖價</span><b id="mapprice"></b></div>
+<div class="row"><span>誤差半徑</span><b id="maperr"></b></div>
+<h3>③ 主線分支物價（個人世界狀態）</h3>
+<div id="branches"></div>
+<div id="branchinfo"></div>
+<label class="note">分支 C 開礦天數 <b id="daysv">5</b> 天（連續存續上限 7 天）</label>
+<input type="range" id="days" min="1" max="7" value="5">
+<p class="note"><b>照表數字</b>（floor-031 README §1–§2）：界圈半徑 30 m、中心距 &lt;70 m 拒絕重疊、登記費 1,000／維護 300 Col/24h／挑戰 500 Col；粗測 3,000 Col ±80 m、精測 8,000 ±25 m、界測 15,000 ±5 m；分支 A 地圖 +30%／武器 −10%、B 地圖 −40%／維護減半 150、C 高地秘銀 900–1,200 Col/個×3/日−維護 300＝淨 2,400–3,300 Col/日，約 4.5–6.3 天追平 A 買斷 15,000 Col；旅店 750/950 不修正。<br>
+<b>Demo 詮釋</b>：地圖範圍 700×500 m 棋盤林、既有界碑與礦點位置、標記點落在誤差圈內的隨機偏移為展示安排，README 未定位置；界圈不是安全圈，插旗不豁免犯罪代碼。</p>
+</div></div>
+<script>
+const cv=document.getElementById('cv'),x=cv.getContext('2d');
+// 1 px = 1 m 展示尺度
+const existing=[{x:150,y:130,c:'#7fb069',n:'蒼籬盟'},{x:520,y:150,c:'#6aa8c8',n:'衡線會'},{x:350,y:380,c:'#b08968',n:'無主古界碑'}];
+const ore={x:580,y:330}; let mine=[],tier=0,branch='base',fees=0,mark=null;
+const TIERS=[{n:'粗測圖',p:3000,e:80},{n:'精測圖',p:8000,e:25},{n:'界測圖',p:15000,e:5}];
+const BR={base:{n:'基準價',map:1,info:'未選分支：地圖與武器皆基準價。'},
+A:{n:'A 賣給蒼籬盟',map:1.3,info:'買斷金 15,000 Col；你的地圖全級 +30%，武器成品 −10%（10,800–19,800 Col）。情報壟斷的代價由賣圖者承擔。'},
+B:{n:'B 公開測繪',map:0.6,info:'你的地圖全級 −40%，界碑維護費減半 150 Col/24h，武器基準價。無買斷金，礦脈擁擠。'},
+C:{n:'C 自己開礦',map:1,info:'全品項基準價；收益走礦脈產出（見下方天數試算），代價是守界時間與夜間襲擾。'}};
+function fmt(n){return n.toLocaleString('en-US')}
+function newMark(){const e=TIERS[tier].e,a=Math.random()*6.283,r=e*Math.sqrt(Math.random());
+ mark={x:ore.x+r*Math.cos(a),y:ore.y+r*Math.sin(a)}}
+function draw(){x.clearRect(0,0,700,500);
+ // 棋盤林格網
+ x.strokeStyle='#24382a';for(let i=0;i<=700;i+=50){x.beginPath();x.moveTo(i,0);x.lineTo(i,500);x.stroke()}
+ for(let i=0;i<=500;i+=50){x.beginPath();x.moveTo(0,i);x.lineTo(700,i);x.stroke()}
+ // 樹
+ x.fillStyle='#2c4a30';for(let i=0;i<140;i++){const tx=(i*97)%690+5,ty=(i*61)%490+5;
+  x.beginPath();x.arc(tx,ty,9,0,7);x.fill()}
+ x.fillStyle='#d8c98a';x.font='13px sans-serif';x.fillText('墨線棋盤林（圈外）',12,20);
+ x.fillText('秘銀礦脈谷 →',560,300);
+ // 誤差圈與標記
+ x.strokeStyle='#ffd98a';x.setLineDash([6,4]);x.beginPath();x.arc(mark.x,mark.y,TIERS[tier].e,0,7);x.stroke();x.setLineDash([]);
+ x.fillStyle='#ffd98a';x.beginPath();x.arc(mark.x,mark.y,4,0,7);x.fill();
+ x.fillText('地圖標記礦點 ±'+TIERS[tier].e+'m',mark.x+8,mark.y-8);
+ x.fillStyle='#fff';x.beginPath();x.arc(ore.x,ore.y,3,0,7);x.fill();x.fillText('真礦點',ore.x+8,ore.y+16);
+ const stele=(s,c,label)=>{x.strokeStyle=c;x.beginPath();x.arc(s.x,s.y,30,0,7);x.stroke();
+  x.fillStyle=c;x.fillRect(s.x-2,s.y-14,4,14);x.beginPath();x.moveTo(s.x+2,s.y-14);x.lineTo(s.x+16,s.y-9);x.lineTo(s.x+2,s.y-4);x.fill();
+  x.fillText(label,s.x-16,s.y+44)};
+ existing.forEach(s=>stele(s,s.c,s.n)); mine.forEach(s=>stele(s,'#e0b34c','你的界碑'));
+}
+function ui(){document.querySelectorAll('#tiers button').forEach((b,i)=>b.className=i===tier?'on':'');
+ document.querySelectorAll('#branches button').forEach(b=>b.className=b.dataset.k===branch?'on':'');
+ const p=Math.round(TIERS[tier].p*BR[branch].map);
+ document.getElementById('mapprice').textContent=fmt(p)+' Col'+(branch==='base'?'':'（基準 '+fmt(TIERS[tier].p)+'）');
+ document.getElementById('maperr').textContent='±'+TIERS[tier].e+' m';
+ document.getElementById('steles').textContent=mine.length+' 面';
+ document.getElementById('fees').textContent=fmt(fees)+' Col';
+ const d=+document.getElementById('days').value;document.getElementById('daysv').textContent=d;
+ document.getElementById('branchinfo').innerHTML='<p class="note">'+BR[branch].info+
+  (branch==='C'?'<br>開礦 '+d+' 天淨收益約 '+fmt(2400*d)+'–'+fmt(3300*d)+' Col（對照 A 買斷 15,000 Col）。':'')+'</p>';
+ draw()}
+TIERS.forEach((t,i)=>{const b=document.createElement('button');b.textContent=t.n+' '+fmt(t.p);
+ b.onclick=()=>{tier=i;newMark();ui()};document.getElementById('tiers').appendChild(b)});
+Object.entries(BR).forEach(([k,v])=>{const b=document.createElement('button');b.textContent=v.n;b.dataset.k=k;
+ b.onclick=()=>{branch=k;ui()};document.getElementById('branches').appendChild(b)});
+document.getElementById('days').oninput=ui;
+function tryPlace(px,py){const all=existing.concat(mine);
+ const near=all.find(s=>Math.hypot(s.x-px,s.y-py)<70);
+ const msg=document.getElementById('msg');
+ if(near){msg.textContent='插旗被系統拒絕：與「'+near.n+'」界碑中心距 '+Math.round(Math.hypot(near.x-px,near.y-py))+' m <70 m，界線不重疊、不嵌套。換個位置。';return false}
+ mine.push({x:px,y:py,n:'你的界碑'});fees+=1000;
+ msg.textContent='插旗成功：界圈半徑 30 m、登記費 1,000 Col、時效 48 小時（維護 300 Col/24h，上限 7 天）。界圈不是安全圈。';ui();return true}
+cv.onclick=e=>{const r=cv.getBoundingClientRect();
+ tryPlace(Math.round((e.clientX-r.left)*700/r.width),Math.round((e.clientY-r.top)*500/r.height))};
+// 截圖/測試參數 ?tier=&branch=&place=x,y
+const q=new URLSearchParams(location.search);
+if(q.get('tier'))tier=+q.get('tier'); if(q.get('branch'))branch=q.get('branch');
+newMark();ui();
+if(q.get('place')){const[a,b]=q.get('place').split(',').map(Number);tryPlace(a,b)}
+window.__test={tryPlace,state:()=>({mine:mine.length,fees,tier,branch})};
+import("../../shared/link-start-login.js").then(m=>m.launchLinkStartLogin({
+floorNumber:31,floorTitle:"界碑深林與墨線驛市",
+floorSubtitle:"FLOOR 031 // BOUNDARY FOREST & INKLINE MARKET",allowCustomId:true,onComplete:()=>{}
+})).catch(()=>console.info("link-start-login.js 未就緒（本地 pilot），略過登入過場"));
+</script></body></html>
