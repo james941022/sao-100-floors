@@ -4,7 +4,7 @@ audio_pack_id: "audio-floor-031"
 composer_or_curator: "@james941022"
 license: "CC-BY-SA-4.0"
 ai_assisted: true
-ai_role: "AI 協助編寫原創編曲規格與生成 Prompt，待人類逐字審校，送交社群審核（🔵社群校對期，不自宣 v1.0）；不使用官方 OST"
+ai_role: "AI 協助編寫原創編曲規格與生成 Prompt，已由層主逐字審校（2026-12-14），送交社群審核（🔵社群校對期，不自宣 v1.0）；不使用官方 OST"
 human_curator: "@james941022"
 ---
 

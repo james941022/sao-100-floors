@@ -9,7 +9,7 @@ recommended_raid_size: 40
 weaknesses: ["打擊（破界碑銘刻接縫）", "穩界碑打斷拔起後的硬直窗口", "重插衝擊後的集火窗口"]
 last_attack_bonus: "墨衡的界線羅盤（Moheng's Boundary Compass）"
 ai_assisted: true
-ai_role: "AI 依 Act IV 規範與主題「地圖的價格」原創設計；原作未描寫第 31 層守層 Boss；待人類逐字審校，送交社群審核（🔵社群校對期，不自宣 v1.0）"
+ai_role: "AI 依 Act IV 規範與主題「地圖的價格」原創設計；原作未描寫第 31 層守層 Boss；已由層主逐字審校（2026-12-14），送交社群審核（🔵社群校對期，不自宣 v1.0）"
 human_curator: "@james941022"
 ---
 

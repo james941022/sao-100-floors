@@ -5,7 +5,7 @@ zone_id: "floor-031-inkline-post-town"
 zone_name: "墨線驛市與界碑深林（深林外緣／墨線棋盤林／秘銀礦脈谷／古界碑群／界碑陣）"
 human_curator: "@james941022"
 ai_assisted: true
-ai_role: "AI 依 Act IV 規範建立環境參數，全層原創標註【本計畫原創】，待人類逐字審校，送交社群審核（🔵社群校對期，不自宣 v1.0）"
+ai_role: "AI 依 Act IV 規範建立環境參數，全層原創標註【本計畫原創】，已由層主逐字審校（2026-12-14），送交社群審核（🔵社群校對期，不自宣 v1.0）"
 
 physics:
   gravity_m_s2: 9.81
