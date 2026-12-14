@@ -14,8 +14,8 @@ world_flags_set:
 - "flag_f031_stale_scroll_renewed"
 - "flag_f031_stale_scroll_archived"
 ai_assisted: true
-ai_role: "AI 依主題「地圖的價格」擴寫劇本與狀態機，原創逐檔標註【本計畫原創】；待人類逐字審校，送交社群審核（🔵社群校對期，不自宣 v1.0）"
-ai_workflow: "層主定主題與分支方向；AI 擴寫三幕/分支/狀態機並對照 NARRATIVE_CRAFT_STANDARD 自檢旗標一致性；待人類逐字審校，送交社群審核"
+ai_role: "AI 依主題「地圖的價格」擴寫劇本與狀態機，原創逐檔標註【本計畫原創】；已由層主逐字審校（2026-12-14），送交社群審核（🔵社群校對期，不自宣 v1.0）"
+ai_workflow: "層主定主題與分支方向；AI 擴寫三幕/分支/狀態機並對照 NARRATIVE_CRAFT_STANDARD 自檢旗標一致性；已由層主逐字審校（2026-12-14），送交社群審核"
 human_curator: "@james941022"
 ---
 
