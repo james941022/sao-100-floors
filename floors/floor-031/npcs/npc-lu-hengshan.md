@@ -7,7 +7,7 @@ home_floor: 31
 faction_or_guild: "界碑登記所（原創）"
 is_ai_npc: true
 ai_assisted: true
-ai_role: "AI 原創人物卡，待人類逐字審校，送交社群審核（🔵社群校對期，不自宣 v1.0）；非原作角色"
+ai_role: "AI 原創人物卡，已由層主逐字審校（2026-12-14），送交社群審核（🔵社群校對期，不自宣 v1.0）；非原作角色"
 human_curator: "@james941022"
 ---
 
