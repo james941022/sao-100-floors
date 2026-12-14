@@ -3,7 +3,7 @@ floor: 31
 title_zh: "第 31 層考據與異聞錄"
 title_en: "Floor 31 Canon Notes and Rumors"
 ai_assisted: true
-ai_role: "AI 整理考據分層，待人類逐字審校，送交社群審核（🔵社群校對期，不自宣 v1.0）；全層原創明寫【本計畫原創】，原作未描寫處標未明，不編造來源"
+ai_role: "AI 整理考據分層，已由層主逐字審校（2026-12-14），送交社群審核（🔵社群校對期，不自宣 v1.0）；全層原創明寫【本計畫原創】，原作未描寫處標未明，不編造來源"
 human_curator: "@james941022"
 ---
 
